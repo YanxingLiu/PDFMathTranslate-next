@@ -328,6 +328,17 @@ assert available_services, "No translation service is enabled"
 disable_gui_sensitive_input = settings.gui_settings.disable_gui_sensitive_input
 
 
+def _selected_translation_service(current_settings: CLIEnvSettingsModel) -> str:
+    """Return the configured translation service, falling back to the first enabled one."""
+    for metadata in TRANSLATION_ENGINE_METADATA:
+        if (
+            getattr(current_settings, metadata.cli_flag_name, False)
+            and metadata.translate_engine_type in available_services
+        ):
+            return metadata.translate_engine_type
+    return available_services[0]
+
+
 def _get_unique_dest_path(output_dir: Path, original_name: str) -> Path:
     """
     Get a unique destination path in the given output directory.
@@ -1131,7 +1142,7 @@ async def _run_translation_task(
     return mono_path, dual_path, glossary_path, token_usage
 
 
-async def stop_translate_file(state: dict) -> None:
+async def stop_translate_file(state: dict | None = None) -> None:
     """
     This function stops the translation process.
 
@@ -1140,7 +1151,7 @@ async def stop_translate_file(state: dict) -> None:
 
     Returns:- None
     """
-    if "current_task" not in state or state["current_task"] is None:
+    if not state or "current_task" not in state or state["current_task"] is None:
         return
 
     logger.info(
@@ -2540,7 +2551,8 @@ with gr.Blocks(
                         _(
                             "Free translation service provided by [SiliconFlow](https://siliconflow.cn)"
                         ),
-                        visible=True,
+                        visible=_selected_translation_service(settings)
+                        == "SiliconFlowFree",
                     )
 
                     detail_index = 0
@@ -2549,7 +2561,7 @@ with gr.Blocks(
                         service = gr.Dropdown(
                             label=_("Service"),
                             choices=available_services,
-                            value=available_services[0],
+                            value=_selected_translation_service(settings),
                         )
 
                         __gui_service_arg_names = []
@@ -3733,7 +3745,7 @@ with gr.Blocks(
         )
 
         # Translation button click handler
-        translate_btn.click(
+        translate_event = translate_btn.click(
             translate_files,  # MODIFIED function name
             inputs=[
                 file_type,
@@ -3815,8 +3827,11 @@ with gr.Blocks(
 
         # Cancel button click handler
         cancel_btn.click(
-            stop_translate_file,
-            inputs=[state],
+            fn=stop_translate_file,
+            inputs=None,
+            outputs=None,
+            api_name="stop_translate_file",
+            cancels=[translate_event],
         )
 
         # Save button click handler
@@ -3834,13 +3849,7 @@ with gr.Blocks(
                 updates: list = []
 
                 # Determine selected service by cli flag
-                selected_service = None
-                for metadata in TRANSLATION_ENGINE_METADATA:
-                    if getattr(fresh_settings, metadata.cli_flag_name, False):
-                        selected_service = metadata.translate_engine_type
-                        break
-                if not selected_service:
-                    selected_service = available_services[0]
+                selected_service = _selected_translation_service(fresh_settings)
                 llm_support = LLM_support_index_map.get(selected_service, False)
 
                 # Follow the EXACT order of ui_setting_controls
